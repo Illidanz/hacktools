@@ -833,20 +833,31 @@ def readNCLR(nclrfile: str, ignoreindex: bool = False) -> dict:
         colornum = 0x10 if bpp == 4 else 0x100
         if pallen // 2 < colornum:
             colornum = pallen // 2
-        common.logDebug("bpp", bpp, "length", length, "pallen", pallen, "colornum", colornum)
+        palcount = pallen // (colornum * 2)
+        # Read index: the PMCP section starts right after TTLP (0x10 + TTLP section size).
+        # Some files store a TTLP data size that covers only part of the palettes, so the
+        # palette count comes from PMCP, bounded by the palette data the TTLP section holds.
+        indices: list[int] | None = None
+        if sections == 2 and not ignoreindex:
+            pmcp = 0x10 + length
+            f.seek(pmcp + 8)
+            idcount = f.readUShort()
+            f.seek(2, 1)  # 0xBEEF
+            idoffset = f.readUInt()
+            f.seek(pmcp + 8 + idoffset)
+            indices = [f.readUShort() for _ in range(idcount)]
+            available = max(0, pmcp - (0x18 + offset)) // (colornum * 2)
+            palcount = max(palcount, min(idcount, available))
+        common.logDebug("bpp", bpp, "length", length, "pallen", pallen, "colornum", colornum, "palcount", palcount)
         # Read palettes
         f.seek(0x18 + offset)
-        for i in range(pallen // (colornum * 2)):
+        for i in range(palcount):
             palette = []
             for j in range(colornum):
                 palette.append(common.readPalette(f.readUShort()))
             palettes.append(palette)
-        # Read index
-        if sections == 2 and not ignoreindex:
-            f.seek(16, 1)
-            indexedpalettes = {}
-            for i in range(len(palettes)):
-                indexedpalettes[f.readUShort()] = palettes[i]
+        if indices is not None:
+            indexedpalettes = {indices[i]: palettes[i] for i in range(min(len(indices), len(palettes)))}
         else:
             indexedpalettes = {i: palettes[i] for i in range(0, len(palettes))}
     common.logDebug("Loaded", len(indexedpalettes), "palettes")
